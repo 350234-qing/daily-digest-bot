@@ -1,0 +1,20 @@
+# 运行产物
+output/
+log/
+__pycache__/
+*.pyc
+*.bak-*
+
+# 运行状态（含账号信息）
+state.json
+weekly_state.json
+dsh_weekly_state.json
+delivery_ledger.json
+push_dedupe.json
+repo_history.json
+dsh_plugin_history.json
+dsh_shots_cache.json
+ai_retry_queue.json
+
+# 含推送 Token 的配置（请用 config.example.json 复制后填写）
+config.local.json

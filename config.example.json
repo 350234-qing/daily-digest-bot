@@ -1,0 +1,97 @@
+{
+  "_comment": "Codex 每日日报配置（WxPusher）。日常无需手动运行；任务计划每天 7:00 自动执行，漏发会在开机后补发。",
+  "options": {
+    "news_window_hours": 36,
+    "news_max_candidates": 24,
+    "news_per_feed": 4,
+    "repos_for_llm": 10,
+    "readme_chars": 3000
+  },
+  "llm": {
+    "enabled": true,
+    "base_url": "https://jizhiapi.site/v1",
+    "model": "",
+    "bearer_token": "",
+    "max_output_tokens": 16000,
+    "timeout_seconds": 420,
+    "_comment": "base_url/model/bearer_token 留空会自动从 ~/.codex/config.toml 读取你当前 Codex 使用的模型和密钥"
+  },
+  "channels": {
+    "wxpusher": {
+      "enabled": true,
+      "app_token": "AT_PASTE_YOUR_TOKEN",
+      "uids": [],
+      "mode": "auto",
+      "github_uids": [
+        "UID_PASTE_YOUR_UID",
+        "UID_PASTE_YOUR_UID",
+        "UID_PASTE_YOUR_UID",
+        "UID_PASTE_YOUR_UID",
+        "UID_PASTE_YOUR_UID"
+      ],
+      "topic_ids": [],
+      "topic_full": false,
+      "_comment": "mode=auto: 自动发给所有订阅者; auto_full=True: 新用户扫码后自动收完整版(含GitHub)，无需手动授权; auto_full=False: 需用 --add-github-uid 手动授权",
+      "auto_full": true,
+      "weekly_uids": [
+        "UID_PASTE_YOUR_UID",
+        "UID_PASTE_YOUR_UID"
+      ]
+    }
+  },
+  "catchup": {
+    "max_days": 14,
+    "_comment": "漏发补投：最多追溯补发 14 天"
+  },
+  "images": {
+    "repo_cards": true,
+    "news_og": true,
+    "_comment": "配图开关：GitHub 项目封面图 / 新闻头图"
+  },
+  "retention": {
+    "output_days": 90,
+    "log_days": 30,
+    "_comment": "自动清理: 日报存档保留 90 天、日志保留 30 天，避免占用磁盘"
+  },
+  "skills": {
+    "enabled": true,
+    "count": 4,
+    "lookback_days": 60,
+    "min_stars": 20,
+    "readme_chars": 2000,
+    "_comment": "Codex Skill 板块：每天精选 count 个近期活跃的 Codex 技能项目"
+  },
+  "repos": {
+    "history_days": 21,
+    "new_count": 3,
+    "useful_count": 2,
+    "fun_count": 2,
+    "_comment": "GitHub 三分类：history_days=去重天数(近期推荐过的不再重复)；数量不足时该板块自动留空"
+  },
+  "weekly": {
+    "enabled": true,
+    "weekday": 6,
+    "hour": 14,
+    "minute": 0,
+    "catchup_weeks": 7,
+    "sections": [
+      "overview",
+      "news",
+      "repos",
+      "skills",
+      "theme",
+      "stats",
+      "pick",
+      "next_week"
+    ],
+    "_comment": "周报：每周日 14:00，只发 weekly_uids（你 + 符音），漏发 7 周内可补"
+  },
+  "dsh": {
+    "enabled": true,
+    "count": 6,
+    "history_days": 45,
+    "min_stars": 0,
+    "exclude_red_lines": true,
+    "_comment": "DSH 插件日报/周报：每天 20:00 / 每周日 14:00 自动发给当前所有订阅者；exclude_red_lines=true 自动排除有安全红线的插件"
+  }
+}
