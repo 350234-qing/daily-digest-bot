@@ -14,7 +14,7 @@
     "bearer_token": "",
     "max_output_tokens": 16000,
     "timeout_seconds": 420,
-    "_comment": "base_url/model/bearer_token 留空会自动从 ~/.codex/config.toml 读取你当前 Codex 使用的模型和密钥"
+    "_comment": "base_url/model/bearer_token 留空会自动从 ~/.codex/config.toml 读取，读取不到 token 时再退回 ~/.codex/auth.json 的 OPENAI_API_KEY"
   },
   "channels": {
     "wxpusher": {
@@ -60,6 +60,13 @@
     "min_stars": 20,
     "readme_chars": 2000,
     "_comment": "Codex Skill 板块：每天精选 count 个近期活跃的 Codex 技能项目"
+  },
+  "github": {
+    "token": "",
+    "search_days": 7,
+    "search_min_stars": 50,
+    "search_per_page": 30,
+    "_comment": "token=GitHub 个人访问令牌(只读公开数据即可，无需 scope)，填了以后限额从 60 次/小时 提升到 5000 次/小时；search_days=新项目只取最近 N 天新建的仓库"
   },
   "repos": {
     "history_days": 21,

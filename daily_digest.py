@@ -52,6 +52,18 @@ STATE_PATH = os.path.join(BASE_DIR, "state.json")
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
 HEADERS = {"User-Agent": UA}
+
+# GitHub token 只加在 api.github.com 的请求上。不能塞进全局 HEADERS，
+# 否则它会被一起发给新闻源、图片 CDN 这些第三方站点。
+GH_TOKEN = ""
+
+
+def gh_headers():
+    h = dict(HEADERS)
+    if GH_TOKEN:
+        h["Authorization"] = "Bearer " + GH_TOKEN
+        h["Accept"] = "application/vnd.github+json"
+    return h
 TZ = dt.timezone(dt.timedelta(hours=8))
 FONT = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;"
 log = logging.getLogger("digest")
@@ -86,6 +98,7 @@ DEFAULT_CONFIG = {
         {"name": "Latent Space", "url": "https://www.latent.space/feed"},
     ],
     "github": {
+        "token": "",
         "trending_since": "daily",
         "search_days": 7,
         "search_min_stars": 50,
@@ -278,24 +291,39 @@ def deep_merge(base: dict, override: dict) -> dict:
 
 def autodetect_llm(llm_cfg: dict):
     path = os.path.join(os.path.expanduser("~"), ".codex", "config.toml")
-    if not os.path.isfile(path):
-        return
-    try:
-        text = open(path, encoding="utf-8", errors="replace").read()
-    except Exception:
-        return
-    if not llm_cfg.get("model"):
-        m = re.search(r'^model\s*=\s*"([^"]+)"', text, re.M)
-        if m:
-            llm_cfg["model"] = m.group(1)
+    text = ""
+    if os.path.isfile(path):
+        try:
+            text = open(path, encoding="utf-8", errors="replace").read()
+        except Exception:
+            text = ""
+    if text:
+        if not llm_cfg.get("model"):
+            m = re.search(r'^model\s*=\s*"([^"]+)"', text, re.M)
+            if m:
+                llm_cfg["model"] = m.group(1)
+        if not llm_cfg.get("bearer_token"):
+            m = re.search(r'experimental_bearer_token\s*=\s*"([^"]+)"', text)
+            if m:
+                llm_cfg["bearer_token"] = m.group(1)
+        if not llm_cfg.get("base_url"):
+            m = re.search(r'\[model_providers\.custom\][^\[]*?base_url\s*=\s*"([^"]+)"', text, re.S)
+            if m:
+                llm_cfg["base_url"] = m.group(1).rstrip("/")
     if not llm_cfg.get("bearer_token"):
-        m = re.search(r'experimental_bearer_token\s*=\s*"([^"]+)"', text)
-        if m:
-            llm_cfg["bearer_token"] = m.group(1)
-    if not llm_cfg.get("base_url"):
-        m = re.search(r'\[model_providers\.custom\][^\[]*?base_url\s*=\s*"([^"]+)"', text, re.S)
-        if m:
-            llm_cfg["base_url"] = m.group(1).rstrip("/")
+        # 新版 Codex 不再把密钥写进 config.toml，而是放在 auth.json 的 OPENAI_API_KEY
+        auth_path = os.path.join(os.path.expanduser("~"), ".codex", "auth.json")
+        if os.path.isfile(auth_path):
+            try:
+                auth = json.load(open(auth_path, encoding="utf-8")) or {}
+            except Exception:
+                auth = {}
+            for key in ("OPENAI_API_KEY", "openai_api_key", "api_key"):
+                val = auth.get(key)
+                if isinstance(val, str) and val.strip():
+                    llm_cfg["bearer_token"] = val.strip()
+                    log.info("已从 ~/.codex/auth.json 读取 LLM 密钥（%s）", key)
+                    break
 
 
 def load_config(path: str) -> dict:
@@ -305,6 +333,9 @@ def load_config(path: str) -> dict:
             user_cfg = json.load(f)
         cfg = deep_merge(DEFAULT_CONFIG, user_cfg)
     autodetect_llm(cfg["llm"])
+    global GH_TOKEN
+    GH_TOKEN = (os.environ.get("GITHUB_TOKEN")
+                or (cfg.get("github") or {}).get("token") or "").strip()
     return cfg
 
 
@@ -550,7 +581,7 @@ def fetch_search_repos(cfg: dict, date_from = None, date_to = None):
         src_label = "新创建(最近%d天)" % int(g.get("search_days", 7))
     url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=%d"
            % (requests.utils.quote(q, safe=""), per))
-    r = requests.get(url, headers=HEADERS, timeout=30)
+    r = requests.get(url, headers=gh_headers(), timeout=30)
     if r.status_code != 200:
         log.warning("GitHub 搜索接口异常: HTTP %s", r.status_code)
         return []
@@ -613,13 +644,13 @@ def fetch_skill_repos(cfg: dict, days=None):
     queries = sk.get("queries") or ["topic:codex-skills"]
     for q in queries:
         query = "%s created:>%s stars:>%d" % (q, since, min_stars)
-        url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=8"
+        url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=30"
                % requests.utils.quote(query, safe=""))
         try:
-            r = requests.get(url, headers=HEADERS, timeout=30)
+            r = requests.get(url, headers=gh_headers(), timeout=30)
             if r.status_code == 403:
                 time.sleep(3)
-                r = requests.get(url, headers=HEADERS, timeout=30)
+                r = requests.get(url, headers=gh_headers(), timeout=30)
             if r.status_code != 200:
                 log.warning("技能搜索 [%s] 异常: HTTP %s", q, r.status_code)
                 continue
@@ -682,7 +713,7 @@ def fetch_skill_repos(cfg: dict, days=None):
 def fetch_repo_details(repo: str):
     """取单个仓库的元信息（用于补足实用/趣味项目）。"""
     try:
-        r = requests.get("https://api.github.com/repos/%s" % repo, headers=HEADERS, timeout=25)
+        r = requests.get("https://api.github.com/repos/%s" % repo, headers=gh_headers(), timeout=25)
         if r.status_code != 200:
             return None
         it = r.json()
@@ -719,9 +750,9 @@ def fetch_useful_repos(cfg: dict, exclude=None):
     ]
     for q in queries:
         try:
-            url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=10"
+            url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=50"
                    % requests.utils.quote(q, safe=""))
-            r = requests.get(url, headers=HEADERS, timeout=30)
+            r = requests.get(url, headers=gh_headers(), timeout=30)
             if r.status_code != 200:
                 continue
             for it in (r.json().get("items") or []):
@@ -765,9 +796,9 @@ def fetch_fun_repos(cfg: dict, exclude=None):
     ]
     for q in queries:
         try:
-            url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=10"
+            url = ("https://api.github.com/search/repositories?q=%s&sort=stars&order=desc&per_page=50"
                    % requests.utils.quote(q, safe=""))
-            r = requests.get(url, headers=HEADERS, timeout=30)
+            r = requests.get(url, headers=gh_headers(), timeout=30)
             if r.status_code != 200:
                 continue
             for it in (r.json().get("items") or []):
@@ -830,6 +861,27 @@ def collect_skills(cfg: dict):
     return top
 
 
+def filter_recently_created(repos, max_age_days: int):
+    """GitHub Trending 里混着大量多年老仓库（榜单只代表今天涨星快）。
+
+    「新项目」板块只保留近 max_age_days 天内新建的，老仓库直接剔除。
+    """
+    cutoff = (now8() - dt.timedelta(days=int(max_age_days or 7))).strftime("%Y-%m-%d")
+    out = []
+    for r in repos:
+        created = str(r.get("created") or "")[:10]
+        if not created:
+            meta = fetch_repo_details(r["repo"])
+            created = str((meta or {}).get("created") or "")[:10]
+        if created and created >= cutoff:
+            r["created"] = created
+            out.append(r)
+    if len(out) != len(repos):
+        log.info("新项目过滤: 剔除 %d 个非近期新建的仓库（只留 %d 天内）",
+                 len(repos) - len(out), max_age_days)
+    return out
+
+
 def collect_repos(cfg: dict, date = None, exclude=None):
     """按三类收集 GitHub 项目：新项目 / 实用项目 / 趣味项目（已做历史去重）。"""
     opt = cfg["options"]
@@ -841,8 +893,9 @@ def collect_repos(cfg: dict, date = None, exclude=None):
     new_list = []
     if date is None:
         try:
-            new_list.extend(fetch_trending(cfg["github"].get("trending_since", "daily")))
-            log.info("GitHub Trending: %d 个候选", len(new_list))
+            trending = fetch_trending(cfg["github"].get("trending_since", "daily"))
+            log.info("GitHub Trending: %d 个候选", len(trending))
+            new_list.extend(filter_recently_created(trending, int(cfg["github"].get("search_days", 7))))
         except Exception as ex:
             log.warning("GitHub Trending 抓取失败: %s", ex)
         try:
@@ -3423,7 +3476,7 @@ def dsh_weekly_html(data, ws, we):
     P.append("</div>")
     return "".join(P)
 
-def process_retry_queue(config_path, dry_run=False, use_llm=True):
+def process_retry_queue(config_path, dry_run=False, use_llm=True, force=False):
     """检查重试队列：到期就重试生成；超过 3 次且不是断网时发送中文提示。"""
     q = load_retry_queue()
     if not q:
@@ -3449,10 +3502,20 @@ def process_retry_queue(config_path, dry_run=False, use_llm=True):
             if not dry_run:
                 title, md, html = render_cn_fallback(date_str)
                 try:
-                    ai_push_guarded(cfg, title, md, html, day=date_str, force=force)
+                    # 兜底提示只发一次：用 force 绕过按日闸门，发完立刻清队列
+                    ai_push_guarded(cfg, title, md, html, day=date_str, force=True)
                     clear_retry(date_str)
+                    log.info("已发送中文兜底提示: %s", date_str)
                 except Exception as ex:
                     log.error("发送中文提示失败: %s", ex)
+                    # 发送失败时改为 24 小时后再试，避免每次运行都重发
+                    fresh = load_retry_queue()
+                    it = fresh.get(date_str) or item
+                    it["next_at"] = int(time.time()) + 86400
+                    fresh[date_str] = it
+                    save_retry_queue(fresh)
+            else:
+                clear_retry(date_str)
             continue
         log.info("重试生成 %s（第 %d 次）…", date_str, attempts + 1)
         try:
@@ -3540,7 +3603,7 @@ def main():
         if args.test_push:
             return test_push(args.config)
         if args.retry_ai:
-            return process_retry_queue(args.config, dry_run=args.dry_run, use_llm=not args.no_llm)
+            return process_retry_queue(args.config, dry_run=args.dry_run, use_llm=not args.no_llm, force=args.force)
         if args.dsh_weekly or args.dsh_sunday:
             sun = dt.date.fromisoformat(args.dsh_sunday.strip()) if args.dsh_sunday else None
             return run_dsh_weekly(args.config, dry_run=args.dry_run, sunday=sun,
